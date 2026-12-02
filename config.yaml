@@ -23,7 +23,7 @@ output:
   compress: false  # gzip for large files
 
 schedule:
-  cron: "0 2 * * *"  # Daily at 2 AM UTC
+  cron: "17 2 * * *"  # For reference. GitHub Actions uses .github/workflows/scrape.yml.
 
 # Telegram notifications (optional)
 telegram:

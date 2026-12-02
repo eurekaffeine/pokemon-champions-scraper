@@ -5,8 +5,8 @@ name: Scrape and Deploy
 
 on:
   schedule:
-    # Run daily at 2 AM UTC (10 AM CST)
-    - cron: '0 2 * * *'
+    # Schedule daily at 02:17 UTC (10:17 a.m. China time), away from the top of the hour.
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -184,7 +184,7 @@ jobs:
             .then(data => console.log(data.pokemon_usage))</code></pre>
             
             <h2>Caching</h2>
-            <p>Data is updated daily at 2 AM UTC. Use <code>If-Modified-Since</code> headers for efficient caching.</p>
+            <p>The daily scrape is scheduled for 02:17 UTC. Use <code>If-Modified-Since</code> headers for efficient caching.</p>
             
             <hr>
             <p><small>Powered by <a href="https://github.com/user/pokemon-champions-scraper">pokemon-champions-scraper</a></small></p>

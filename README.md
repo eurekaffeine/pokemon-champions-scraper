@@ -15,7 +15,7 @@ and [MunchStats](https://munchstats.com) and outputs structured JSON for
 ## Features
 
 - 📊 **~255 asset-safe Pokémon** from the Regulation M-C Showdown feed
-- 🔄 Daily automated updates via GitHub Actions (2 AM UTC)
+- 🔄 Daily automated updates via GitHub Actions (scheduled for 02:17 UTC)
 - 📱 JSON output optimized for mobile app consumption
 - 🏆 Complete competitive data: moves, items, abilities, teammates
 - 🔔 Optional Telegram notifications on scrape completion
@@ -253,7 +253,7 @@ httpRequest.request(BATTLE_META_URL, {
 
 | Workflow | Schedule | Description |
 |----------|----------|-------------|
-| `scrape.yml` | **Mondays 2 AM UTC** | Scrape and deploy to gh-pages |
+| `scrape.yml` | Daily at 02:17 UTC (10:17 a.m. China time) | Scrape and deploy to gh-pages |
 | `validate.yml` | On PR | Validate schema, dry-run scrape |
 
 ### Manual Trigger
