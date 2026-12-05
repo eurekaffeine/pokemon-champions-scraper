@@ -15,7 +15,7 @@ import logging
 import re
 import json
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Optional
 
@@ -40,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 # Pikalytics feed for the Pokemon Champions Showdown data we publish.
 FEED_FORMAT_CODE = "gen9championsvgc2026regmc"
+# The M-C list is still served from this partition when the overview only
+# reports an update date. The update date is not an API partition.
+FEED_API_PARTITION = "2026-05"
 # Numeric list-API id suffix. Shared across Champions feeds; surfaced as a
 # constant so a Pikalytics-side change is a one-line edit.
 FEED_LIST_ID = "1760"
@@ -116,6 +119,7 @@ class PikalyticsScraper(BaseScraper):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._season_info: Optional[SeasonInfo] = None
         self._observed_data_date: Optional[str] = None
 
     @property
@@ -133,18 +137,13 @@ class PikalyticsScraper(BaseScraper):
     # ------------------------------------------------------------------ season
 
     async def scrape_season(self) -> Optional[SeasonInfo]:
-        """Parse season/regulation + data date from the AI markdown endpoint.
+        """Read overview metadata once and prefer observation dates from the list."""
+        if self._season_info is not None:
+            return replace(
+                self._season_info,
+                data_date=self._observed_data_date or self._season_info.data_date,
+            )
 
-        The endpoint exposes a "## Format Information" block:
-            - **Format**: Pokemon Champions VGC 2026 Reg M-C
-            - **Format Code**: `gen9championsvgc2026regmc`
-            - **Data Date**: 2026-05
-
-        Pikalytics currently stores this continuously updated feed in its old
-        2026-05 API partition. Keep that value for the request URL, but expose
-        the current observation month publicly instead of mislabelling live
-        September M-C data as a May snapshot.
-        """
         url = f"{self.base_url}/ai/pokedex/{FEED_FORMAT_CODE}"
         markdown = await self._safe_fetch(url, "season info")
         if markdown is None:
@@ -152,24 +151,30 @@ class PikalyticsScraper(BaseScraper):
 
         fmt = re.search(r"\*\*Format\*\*:\s*(.+)", markdown)
         code = re.search(r"\*\*Format Code\*\*:\s*`?([\w-]+)`?", markdown)
-        date_match = re.search(
-            r"\*\*Data Date\*\*:\s*(\d{4}-\d{2})", markdown
+        partition = re.search(
+            r"\*\*Data Date\*\*:[ \t]*(\d{4}-(?:0[1-9]|1[0-2]))\b", markdown
         )
-
-        if not date_match:
-            logger.warning("Could not parse Data Date from AI endpoint")
+        updated = re.search(
+            r"\*\*Data Updated\*\*:[ \t]*(\d{4}-\d{2}-\d{2})\b", markdown
+        )
+        updated_month = None
+        try:
+            if updated:
+                updated_month = date.fromisoformat(updated.group(1)).isoformat()[:7]
+        except ValueError:
+            logger.warning("Pikalytics overview supplied an invalid Data Updated date")
+        if partition is None and updated_month is None:
+            logger.warning("Pikalytics overview omitted a valid Data Date or Data Updated field")
             return None
 
-        api_data_date = date_match.group(1)
-        observation_month = max(
-            api_data_date, self._observed_data_date or api_data_date
-        )
-        return SeasonInfo(
+        api_data_date = partition.group(1) if partition else FEED_API_PARTITION
+        self._season_info = SeasonInfo(
             name=_clean_format_name(fmt.group(1)) if fmt else "Regulation Set M-C",
             format_code=code.group(1) if code else FEED_FORMAT_CODE,
-            data_date=observation_month,
+            data_date=updated_month or api_data_date,
             api_data_date=api_data_date,
         )
+        return self._season_info
 
     def season_info_to_model(self, info: Optional[SeasonInfo]) -> Optional[Season]:
         """Convert parsed SeasonInfo into the output Season model.
@@ -221,6 +226,8 @@ class PikalyticsScraper(BaseScraper):
 
     async def scrape_rankings(self, limit: int = 200) -> list[PokemonUsage]:
         """Scrape rankings using Pikalytics' native usage percentage."""
+        self._season_info = None
+        self._observed_data_date = None
         season = await self.scrape_season()
         data_key = await self._get_current_data_key(season)
         url = f"{self.base_url}/api/l/{data_key}"

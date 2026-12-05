@@ -107,6 +107,45 @@ def test_season_info_data_key():
     assert info.data_key == "2026-05/gen9championsvgc2026regmc-1760"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "metadata,partition",
+    [
+        ("- **Data Updated**: 2026-12-02", "2026-05"),
+        ("- **Data Date**: 2026-08", "2026-08"),
+    ],
+)
+async def test_rankings_separate_api_partition_from_observation_month(
+    monkeypatch, metadata, partition
+):
+    scraper = PikalyticsScraper(request_delay_ms=0)
+    overview_requests = 0
+
+    async def fetch(url, retry_count=0):
+        nonlocal overview_requests
+        if url.endswith("/ai/pokedex/gen9championsvgc2026regmc"):
+            overview_requests += 1
+            return metadata
+        if url == "https://munchstats.com/champions/doubles/":
+            return ""
+        assert url.endswith(f"/api/l/{partition}/gen9championsvgc2026regmc-1760")
+        return json.dumps([
+            {
+                "name": "Sneasler",
+                "percent": "30.3",
+                "teams": [{"tournamentDate": "2026-11-26T18:30:00.000Z"}],
+            }
+        ])
+
+    monkeypatch.setattr(scraper, "_fetch", fetch)
+    rankings = await scraper.scrape_rankings()
+    season = scraper.season_info_to_model(await scraper.scrape_season())
+
+    assert rankings[0].usage_rate == pytest.approx(0.303)
+    assert season.data_date == "2026-11"
+    assert overview_requests == 1
+
+
 # ------------------------------------------------------------------ pct parse
 
 @pytest.mark.parametrize(
