@@ -342,6 +342,9 @@ def scrape(
         # Season object even if live parsing failed.
         now = datetime.now(timezone.utc)
         if season_model is None:
+            if "pikalytics" in sources:
+                logger.error("Pikalytics regulation could not be verified; refusing to publish Doubles")
+                return None, all_stats, 0
             logger.warning(
                 "Season metadata unavailable; emitting fallback season so the "
                 "output stays decodable by clients that require a season."

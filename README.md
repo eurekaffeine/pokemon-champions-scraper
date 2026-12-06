@@ -14,7 +14,7 @@ and [MunchStats](https://munchstats.com) and outputs structured JSON for
 
 ## Features
 
-- 📊 **~255 asset-safe Pokémon** from the Regulation M-C Showdown feed
+- 📊 **Regulation M-D Doubles** from the Pokémon Showdown feed
 - 🔄 Daily automated updates via GitHub Actions (scheduled for 02:17 UTC)
 - 📱 JSON output optimized for mobile app consumption
 - 🏆 Complete competitive data: moves, items, abilities, teammates
@@ -25,11 +25,11 @@ and [MunchStats](https://munchstats.com) and outputs structured JSON for
 
 | Data Type | Count | Source |
 |-----------|-------|--------|
-| Pokémon | ~255 | List API |
+| Pokémon | Varies with observed usage | List API |
 | Moves per Pokémon | ~10 | AI Markdown |
 | Items per Pokémon | ~10 | AI Markdown |
 | Abilities per Pokémon | 3-5 | AI Markdown |
-| Teammates per Pokémon | 6-12 | List API |
+| Teammates per Pokémon | Varies by usage | List API and AI Markdown |
 
 ## Quick Start
 
@@ -78,8 +78,8 @@ python -m src.main validate output/battle_meta.json
 
 ### Doubles (existing URLs)
 
-The doubles scraper reads Pikalytics' Pokémon Champions Regulation M-C
-**Showdown battle-usage** feed (format code `gen9championsvgc2026regmc`). We
+The doubles scraper reads Pikalytics' Pokémon Champions Regulation M-D
+**Showdown battle-usage** feed (format code `gen9championsvgc2026regmd`). We
 use the broad online-play feed rather than the `championstournaments` feed
 because it:
 
@@ -92,13 +92,13 @@ because it:
 
 Two Pikalytics endpoints are used:
 
-1. **List API** (`/api/l/{API_PARTITION}/gen9championsvgc2026regmc-1760`)
-   - Returns ~271 source rows (~255 after asset-equivalent cosmetic forms are
-     aggregated) with usage percentages, win rates, and
+1. **List API** (`/api/l/{API_PARTITION}/gen9championsvgc2026regmd-1760`)
+   - Returns rankings with usage percentages, win rates, and
      (for the very top entry) embedded detail.
+   - Cosmetic forms with the same app asset are combined.
    - Single request, fast.
 
-2. **AI Markdown API** (`/ai/pokedex/gen9championsvgc2026regmc/{pokemon}`)
+2. **AI Markdown API** (`/ai/pokedex/gen9championsvgc2026regmd/{pokemon}`)
    - Per-Pokémon details: moves, items, abilities, teammates.
    - One request per Pokémon (rate-limited).
 
@@ -110,32 +110,33 @@ assigned in descending `usage_rate` order. Raw game counts are not divided by
 the sum of all Pokémon games because that would measure team-slot share rather
 than the source's published Pokémon usage.
 
-> **Teammates:** the M-C feed exposes native teammate usage percentages, which
+> **Teammates:** the M-D feed exposes native teammate usage percentages, which
 > are preserved as 0–1 fractions.
 
 **Update Frequency:** the scraper runs daily. Pikalytics currently serves the
-live M-C feed from a legacy May API partition, so that internal lookup value is
-not exposed as freshness metadata. Public `data_date` is derived from the newest
-dated event embedded in the live response.
+live M-D feed from a legacy May API partition. Public `data_date` uses the month
+of the newest dated event in the rankings when present, with the overview update
+date as a fallback. `updated_at` records when the scraper generated the output.
 
 ### Singles
 
-Singles uses MunchStats' nightly capture of Pokémon Champions' in-game Battle
-Data screens for Regulation M-C. It provides the official ladder order plus
+Singles uses MunchStats' capture of Pokémon Champions' in-game Battle Data
+screens. Its latest available capture is from October 6, 2026 (Regulation M-C).
+It provides the official ladder order plus
 moves, items, abilities, teammates, natures, and stat-point spreads. Pokémon
 Champions exposes popularity as an ordinal rank rather than a percentage, so
 Singles publishes the real `rank` and keeps `usage_rate = 0.0` for compatibility
 with existing mobile decoders. Teammates likewise retain source ordering with
 `usage = 0.0`.
 
-MunchStats requests a 10-second crawl delay, which the scraper enforces. The
-doubles pipeline also performs one non-blocking MunchStats top-20 comparison as
-a supplementary sanity check; Pikalytics remains authoritative for doubles
-usage percentages. Canonical Pokédex data remains authoritative for ability
-legality in both formats.
+MunchStats requests a 10-second crawl delay, which the scraper enforces.
+Canonical Pokédex data remains authoritative for ability legality in both formats.
 
 Singles is published additively under `/singles/`. The legacy root paths remain
 doubles so existing app versions continue to receive the same format.
+When manually deploying a Doubles change, `singles_from_run` can preserve the
+Singles snapshot from a successful `main` run of **Scrape and Deploy** whose
+artifact is still available. The scheduled workflow continues to fetch both formats.
 
 ## Output Schema
 
@@ -144,13 +145,13 @@ doubles so existing app versions continue to receive the same format.
 ```json
 {
   "schema_version": "1.0.0",
-  "updated_at": "2026-04-16T05:23:00Z",
+  "updated_at": "2026-12-06T11:30:00Z",
   "season": {
-    "id": "regmc",
-    "name": "Regulation Set M-C",
-    "format_code": "gen9championsvgc2026regmc",
-    "data_date": "2026-09",
-    "start_date": "2026-09-01",
+    "id": "regmd",
+    "name": "Regulation Set M-D",
+    "format_code": "gen9championsvgc2026regmd",
+    "data_date": "2026-12",
+    "start_date": "2026-12-01",
     "end_date": null
   },
   "pokemon_usage": [
@@ -158,7 +159,7 @@ doubles so existing app versions continue to receive the same format.
       "rank": 1,
       "dex_id": 812,
       "name": "Rillaboom",
-      "usage_rate": 0.3761
+      "usage_rate": 0.4256
     }
   ],
   "sources": [

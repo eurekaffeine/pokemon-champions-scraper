@@ -1,8 +1,8 @@
 # src/scrapers/pikalytics.py
 """Pikalytics scraper for Pokemon Champions competitive data.
 
-Source of truth: Pikalytics' Pokemon Champions Regulation M-C **Showdown**
-feed (`gen9championsvgc2026regmc`). It represents broad online battle usage,
+Source of truth: Pikalytics' Pokemon Champions Regulation M-D **Showdown**
+feed (`gen9championsvgc2026regmd`). It represents broad online battle usage,
 rather than the smaller and more selective tournament-only population.
 
 The feed exposes a native Pokemon usage percentage in each row's `percent`
@@ -11,13 +11,14 @@ sum of every Pokemon's games instead measures its share of all team slots and
 understates the source's published usage by roughly a factor of six.
 """
 
+import json
 import logging
 import re
-import json
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Optional
+from urllib.parse import quote
 
 from src.scrapers.base import BaseScraper, ParseError
 from src.models.schema import (
@@ -39,8 +40,9 @@ from src.name_resolver import (
 logger = logging.getLogger(__name__)
 
 # Pikalytics feed for the Pokemon Champions Showdown data we publish.
-FEED_FORMAT_CODE = "gen9championsvgc2026regmc"
-# The M-C list is still served from this partition when the overview only
+FEED_FORMAT_CODE = "gen9championsvgc2026regmd"
+FEED_FORMAT_NAME = "Regulation Set M-D"
+# The M-D list is served from this partition when the overview only
 # reports an update date. The update date is not an API partition.
 FEED_API_PARTITION = "2026-05"
 # Numeric list-API id suffix. Shared across Champions feeds; surfaced as a
@@ -59,14 +61,14 @@ class SeasonInfo:
 
     @property
     def data_key(self) -> str:
-        """List-API key; Pikalytics currently keeps M-C in a legacy bucket."""
+        """List-API key; Pikalytics currently keeps M-D in a legacy bucket."""
         return f"{self.api_data_date or self.data_date}/{self.format_code}-{FEED_LIST_ID}"
 
 
 def _clean_format_name(raw: str) -> str:
     """Strip Pikalytics product branding from the format name.
 
-    Pikalytics labels this feed "Pokemon Champions VGC 2026 Reg M-C". Drop
+    Pikalytics labels this feed "Pokemon Champions VGC 2026 Reg M-D". Drop
     the product/year branding and keep the regulation identity.
     """
     name = raw.strip()
@@ -81,7 +83,7 @@ def _clean_format_name(raw: str) -> str:
         flags=re.I,
     )
     name = re.sub(r"\s{2,}", " ", name).strip()
-    return name or "Regulation Set M-C"
+    return name or FEED_FORMAT_NAME
 
 
 def _season_slug(format_code: str) -> str:
@@ -151,6 +153,11 @@ class PikalyticsScraper(BaseScraper):
 
         fmt = re.search(r"\*\*Format\*\*:\s*(.+)", markdown)
         code = re.search(r"\*\*Format Code\*\*:\s*`?([\w-]+)`?", markdown)
+        if code is None or code.group(1) != FEED_FORMAT_CODE:
+            raise ParseError(f"Pikalytics overview did not identify {FEED_FORMAT_CODE}")
+        format_name = _clean_format_name(fmt.group(1)) if fmt else FEED_FORMAT_NAME
+        if format_name != FEED_FORMAT_NAME:
+            raise ParseError(f"Unexpected Pikalytics regulation name: {format_name}")
         partition = re.search(
             r"\*\*Data Date\*\*:[ \t]*(\d{4}-(?:0[1-9]|1[0-2]))\b", markdown
         )
@@ -164,13 +171,15 @@ class PikalyticsScraper(BaseScraper):
         except ValueError:
             logger.warning("Pikalytics overview supplied an invalid Data Updated date")
         if partition is None and updated_month is None:
-            logger.warning("Pikalytics overview omitted a valid Data Date or Data Updated field")
+            logger.warning(
+                "Pikalytics overview omitted a valid Data Date or Data Updated field"
+            )
             return None
 
         api_data_date = partition.group(1) if partition else FEED_API_PARTITION
         self._season_info = SeasonInfo(
-            name=_clean_format_name(fmt.group(1)) if fmt else "Regulation Set M-C",
-            format_code=code.group(1) if code else FEED_FORMAT_CODE,
+            name=format_name,
+            format_code=FEED_FORMAT_CODE,
             data_date=updated_month or api_data_date,
             api_data_date=api_data_date,
         )
@@ -203,7 +212,7 @@ class PikalyticsScraper(BaseScraper):
         )
 
     async def _get_current_data_key(self, season: Optional[SeasonInfo] = None) -> str:
-        """Get the current list-API key for the M-C Showdown feed.
+        """Get the current list-API key for the selected Showdown feed.
 
         Prefers already-parsed season info; otherwise re-parses the AI endpoint.
         Crucially, does NOT fall back to the current wall-clock month: Pikalytics
@@ -245,9 +254,13 @@ class PikalyticsScraper(BaseScraper):
                 f"(len={len(data) if hasattr(data, '__len__') else 'n/a'}). "
                 "Aborting rather than publishing an empty dataset."
             )
+        if any(row.get("format", FEED_FORMAT_CODE) != FEED_FORMAT_CODE for row in data):
+            raise ParseError(
+                f"Pikalytics list contained a different format than {FEED_FORMAT_CODE}"
+            )
 
         # The upstream `Data Date` is a legacy storage partition, not the live
-        # M-C observation month. Tournament timestamps embedded in the same
+        # observation month. Tournament timestamps embedded in the same
         # rows provide concrete freshness evidence without guessing from the
         # wall clock. The next scrape_season() call exposes the newest month.
         observed_months = [
@@ -266,7 +279,7 @@ class PikalyticsScraper(BaseScraper):
         ]
         if missing_usage:
             raise ParseError(
-                "M-C Showdown feed omitted native usage percentage for: "
+                f"{FEED_FORMAT_NAME} Showdown feed omitted native usage percentage for: "
                 + ", ".join(missing_usage[:10])
             )
 
@@ -318,7 +331,6 @@ class PikalyticsScraper(BaseScraper):
             pokemon.model_copy(update={"rank": position})
             for position, pokemon in enumerate(combined[:limit], start=1)
         ]
-        await self._audit_munchstats_rankings(rankings)
 
         logger.info(
             "Scraped %d asset-safe Pokemon from %d Pikalytics rows",
@@ -327,61 +339,9 @@ class PikalyticsScraper(BaseScraper):
         )
         return rankings
 
-    async def _audit_munchstats_rankings(
-        self, rankings: list[PokemonUsage]
-    ) -> None:
-        """Non-blocking in-game sanity check for the Pikalytics top meta.
-
-        MunchStats captures a different population, so disagreement never
-        rewrites Pikalytics percentages. A severe top-20 divergence is logged
-        for investigation while canonical Pokédex legality remains authoritative.
-        """
-        url = "https://munchstats.com/champions/doubles/"
-        try:
-            # One request per daily scrape; no repeated MunchStats crawl here.
-            markup = await self._safe_fetch(url, "MunchStats doubles audit")
-            if markup is None:
-                return
-            block = re.search(
-                r"window\.calcPokemonOptions\s*=\s*\[(.*?)\];",
-                markup,
-                re.DOTALL,
-            )
-            if not block:
-                raise ValueError("ranking list missing")
-            source_names = [
-                json.loads(f'"{raw_name}"')
-                for raw_name in re.findall(
-                    r'name:\s*"([^"]+)",\s*usage:\s*"#[0-9]+"',
-                    block.group(1),
-                )
-            ]
-            sample_size = min(20, len(rankings))
-            source_ids = {
-                resolve_pokemon_id(name) for name in source_names[:sample_size]
-            }
-            source_ids.discard(0)
-            published_ids = {pokemon.dex_id for pokemon in rankings[:sample_size]}
-            overlap = len(source_ids & published_ids)
-            minimum_overlap = max(1, int(sample_size * 0.75))
-            if overlap < minimum_overlap:
-                logger.warning(
-                    "MunchStats/Pikalytics top-%d divergence is high: %d shared",
-                    sample_size,
-                    overlap,
-                )
-            else:
-                logger.info(
-                    "MunchStats supplementary audit: %d/%d top Pokemon shared",
-                    overlap,
-                    sample_size,
-                )
-        except Exception as exc:
-            logger.warning("MunchStats supplementary audit unavailable: %s", exc)
-
     async def scrape_pokemon_detail(self, name: str) -> Optional[PokemonUsage]:
         """Scrape detailed stats for a single Pokemon using the AI markdown API."""
-        url_name = name.replace(" ", "-")
+        url_name = quote(name.replace(" ", "-"), safe="-")
         url = f"{self.base_url}/ai/pokedex/{FEED_FORMAT_CODE}/{url_name}"
         logger.info(f"Scraping details for {name} from {url}")
 
@@ -389,13 +349,26 @@ class PikalyticsScraper(BaseScraper):
         if markdown is None:
             return None
 
+        format_code = re.search(r"\| \*\*Format\*\* \|[^\n]*\(`([\w-]+)`\)", markdown)
+        heading = re.match(r"# (.+?) - Best Builds, Moves and Teams in ", markdown)
+        dex_id = self._get_dex_id(name)
+        if (
+            format_code is None
+            or format_code.group(1) != FEED_FORMAT_CODE
+            or heading is None
+            or dex_id <= 0
+            or self._get_dex_id(heading.group(1)) != dex_id
+        ):
+            raise ParseError(
+                f"Pikalytics detail did not identify {name} in {FEED_FORMAT_CODE}"
+            )
+
         moves = self._parse_markdown_usage(
             markdown, "Common Moves", resolve_move_id, MoveUsage
         )
         items = self._parse_markdown_usage(
             markdown, "Common Items", resolve_item_id, ItemUsage
         )
-        dex_id = self._get_dex_id(name)
         abilities = self._filter_valid_abilities(
             name,
             dex_id,
@@ -594,7 +567,7 @@ class PikalyticsScraper(BaseScraper):
     def _parse_markdown_teammates(self, markdown: str) -> list[TeammateUsage]:
         """Parse the 'Common Teammates' section.
 
-        Accept both numeric and `undefined` percentages defensively. The M-C
+        Accept both numeric and `undefined` percentages defensively. The
         Showdown feed normally provides real percentages in both APIs.
         """
         out: list[TeammateUsage] = []

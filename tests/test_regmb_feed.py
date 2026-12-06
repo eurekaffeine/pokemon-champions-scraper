@@ -1,4 +1,4 @@
-"""Tests for the Pokemon Champions Showdown (Reg M-C) scraper logic.
+"""Tests for the Pokemon Champions Showdown scraper logic.
 
 Covers:
   * season/regulation parsing + branding cleanup,
@@ -38,6 +38,7 @@ from src.scrapers.base import ParseError
         ),
         ("Reg M-A Ranked Battle Data", "Regulation Set M-A"),
         ("Pokemon Champions VGC 2026 Reg M-C", "Regulation Set M-C"),
+        ("Pokemon Champions VGC 2026 Reg M-D", "Regulation Set M-D"),
     ],
 )
 def test_clean_format_name_strips_branding(raw, expected):
@@ -45,7 +46,7 @@ def test_clean_format_name_strips_branding(raw, expected):
 
 
 def test_clean_format_name_empty_falls_back():
-    assert _clean_format_name("   ") == "Regulation Set M-C"
+    assert _clean_format_name("   ") == "Regulation Set M-D"
 
 
 # ---------------------------------------------------------------- slug + form
@@ -56,6 +57,7 @@ def test_clean_format_name_empty_falls_back():
         ("battledataregmbs3", "regmb-s3"),
         ("battledataregma", "regma"),
         ("gen9championsvgc2026regmc", "regmc"),
+        ("gen9championsvgc2026regmd", "regmd"),
         ("championstournaments", "championstournaments"),
     ],
 )
@@ -111,8 +113,8 @@ def test_season_info_data_key():
 @pytest.mark.parametrize(
     "metadata,partition",
     [
-        ("- **Data Updated**: 2026-12-02", "2026-05"),
-        ("- **Data Date**: 2026-08", "2026-08"),
+        ("- **Data Updated**: 2027-01-01", "2026-05"),
+        ("- **Data Date**: 2026-12", "2026-12"),
     ],
 )
 async def test_rankings_separate_api_partition_from_observation_month(
@@ -123,17 +125,20 @@ async def test_rankings_separate_api_partition_from_observation_month(
 
     async def fetch(url, retry_count=0):
         nonlocal overview_requests
-        if url.endswith("/ai/pokedex/gen9championsvgc2026regmc"):
+        if url.endswith("/ai/pokedex/gen9championsvgc2026regmd"):
             overview_requests += 1
-            return metadata
-        if url == "https://munchstats.com/champions/doubles/":
-            return ""
-        assert url.endswith(f"/api/l/{partition}/gen9championsvgc2026regmc-1760")
+            return (
+                "- **Format**: Pokemon Champions VGC 2026 Reg M-D\n"
+                "- **Format Code**: `gen9championsvgc2026regmd`\n"
+                + metadata
+            )
+        assert url.endswith(f"/api/l/{partition}/gen9championsvgc2026regmd-1760")
         return json.dumps([
             {
                 "name": "Sneasler",
                 "percent": "30.3",
-                "teams": [{"tournamentDate": "2026-11-26T18:30:00.000Z"}],
+                "format": "gen9championsvgc2026regmd",
+                "teams": [{"tournamentDate": "2026-12-04T20:00:00.000Z"}],
             }
         ])
 
@@ -142,8 +147,59 @@ async def test_rankings_separate_api_partition_from_observation_month(
     season = scraper.season_info_to_model(await scraper.scrape_season())
 
     assert rankings[0].usage_rate == pytest.approx(0.303)
-    assert season.data_date == "2026-11"
+    assert season.id == "regmd"
+    assert season.data_date == "2026-12"
     assert overview_requests == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrong_endpoint", ["overview", "list"])
+async def test_migration_refuses_m_c_payloads(monkeypatch, wrong_endpoint):
+    scraper = PikalyticsScraper(request_delay_ms=0)
+
+    async def fetch(url):
+        if url.endswith("/ai/pokedex/gen9championsvgc2026regmd"):
+            suffix = "c" if wrong_endpoint == "overview" else "d"
+            return (
+                f"- **Format Code**: `gen9championsvgc2026regm{suffix}`\n"
+                "- **Data Updated**: 2026-12-05"
+            )
+        assert wrong_endpoint == "list"
+        return json.dumps([
+            {"name": "Sneasler", "percent": "30.3", "format": "gen9championsvgc2026regmc"}
+        ])
+
+    monkeypatch.setattr(scraper, "_fetch", fetch)
+    with pytest.raises(ParseError, match="gen9championsvgc2026regmd"):
+        await scraper.scrape_rankings()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "species,rule,valid", [("Heatran", "d", True), ("Heatran", "c", False), ("Sneasler", "d", False)]
+)
+async def test_m_d_detail_validates_identity_and_parses_new_mega_stone(
+    monkeypatch, species, rule, valid
+):
+    scraper = PikalyticsScraper(request_delay_ms=0)
+
+    async def fetch(url):
+        assert url.endswith("/ai/pokedex/gen9championsvgc2026regmd/Heatran")
+        return (
+            f"# {species} - Best Builds, Moves and Teams in Pokemon Champions VGC 2026 Reg M-{rule.upper()}\n"
+            f"| **Format** | Pokemon Champions VGC 2026 Reg M-{rule.upper()} (`gen9championsvgc2026regm{rule}`) |\n"
+            "## Common Items\n- **Heatranite**: 26.415%\n"
+            "## Common Abilities\n- **Flash Fire**: 99.327%\n"
+        )
+
+    monkeypatch.setattr(scraper, "_fetch", fetch)
+    if valid:
+        detail = await scraper.scrape_pokemon_detail("Heatran")
+        assert detail.dex_id == 485
+        assert [(item.id, item.usage) for item in detail.top_items] == [(2567, pytest.approx(0.26415))]
+    else:
+        with pytest.raises(ParseError, match="detail did not identify Heatran"):
+            await scraper.scrape_pokemon_detail("Heatran")
 
 
 # ------------------------------------------------------------------ pct parse

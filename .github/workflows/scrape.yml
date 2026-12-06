@@ -21,8 +21,13 @@ on:
         options:
           - 'true'
           - 'false'
+      singles_from_run:
+        description: 'Optional successful main run ID to reuse its verified Singles snapshot'
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: write
   pages: write
   id-token: write
@@ -57,22 +62,52 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Verify the source run for preserved Singles
+        if: github.event_name == 'workflow_dispatch' && inputs.singles_from_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SINGLES_FROM_RUN: ${{ inputs.singles_from_run }}
+        run: |
+          [[ "$SINGLES_FROM_RUN" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SINGLES_FROM_RUN}" \
+            | jq -e --arg repo "$GITHUB_REPOSITORY" '
+                .path == ".github/workflows/scrape.yml" and .head_branch == "main"
+                and .head_repository.full_name == $repo and .conclusion == "success"
+              '
+
+      - name: Download the preserved Singles snapshot
+        if: github.event_name == 'workflow_dispatch' && inputs.singles_from_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: scrape-output
+          path: prior-output
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.singles_from_run }}
+
       - name: Run scraper
         id: run-scraper
+        env:
+          LIMIT: ${{ inputs.limit || '400' }}
+          SINGLES_FROM_RUN: ${{ inputs.singles_from_run }}
         run: |
+          [[ "$LIMIT" =~ ^[1-9][0-9]*$ ]]
           set +e
-          LIMIT=${{ github.event.inputs.limit || '400' }}
           
           echo "Running doubles scraper with limit=${LIMIT}..."
-          python -m src.main scrape --format doubles --limit ${LIMIT} --output output 2>&1 | tee scrape.log
+          python -m src.main scrape --format doubles --limit "$LIMIT" --output output 2>&1 | tee scrape.log
           DOUBLES_EXIT_CODE=${PIPESTATUS[0]}
 
-          # Singles has more distinct battle forms than doubles. Always publish
-          # the complete asset-safe set rather than truncating it to the
-          # workflow's legacy doubles limit.
-          echo "Running complete singles scraper..."
-          python -m src.main scrape --format singles --limit 400 --output output/singles 2>&1 | tee -a scrape.log
-          SINGLES_EXIT_CODE=${PIPESTATUS[0]}
+          if [ -n "$SINGLES_FROM_RUN" ]; then
+            # Keep original capture and scrape timestamps in the carried data.
+            echo "Using the verified Singles snapshot from run ${SINGLES_FROM_RUN}" | tee -a scrape.log
+            mkdir -p output && cp -R prior-output/singles output/singles \
+              && python -m src.main validate output/singles/battle_meta.json
+            SINGLES_EXIT_CODE=$?
+          else
+            echo "Running complete singles scraper..."
+            python -m src.main scrape --format singles --limit 400 --output output/singles 2>&1 | tee -a scrape.log
+            SINGLES_EXIT_CODE=${PIPESTATUS[0]}
+          fi
 
           if [ $DOUBLES_EXIT_CODE -eq 0 ] && [ $SINGLES_EXIT_CODE -eq 0 ]; then
             SCRAPE_EXIT_CODE=0
