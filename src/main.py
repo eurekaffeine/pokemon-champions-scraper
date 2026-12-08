@@ -17,6 +17,7 @@ from src.scrapers.base import BaseScraper, ScrapeStats
 from src.scrapers.pikalytics import PikalyticsScraper
 from src.scrapers.smogon import SmogonSinglesScraper
 from src.scrapers.munchstats import MunchStatsSinglesScraper
+from src.scrapers.champions_battle_data import ChampionsBattleDataSinglesScraper
 from src.scrapers.opgg import OPGGScraper
 from src.merge import merge_scraped_data
 from src.output import write_battle_meta, write_pokemon_files, validate_output
@@ -27,6 +28,7 @@ SCRAPERS = {
     "pikalytics": PikalyticsScraper,
     "smogon": SmogonSinglesScraper,
     "munchstats": MunchStatsSinglesScraper,
+    "championsbattledata": ChampionsBattleDataSinglesScraper,
     "opgg": OPGGScraper,
 }
 
@@ -252,12 +254,15 @@ def scrape(
     # Singles is a distinct metagame, not another source to merge with doubles.
     # Keep doubles' existing config/source behavior untouched for compatibility.
     if format_name == "singles":
-        if source not in (None, "munchstats"):
-            raise click.ClickException("Singles currently requires --source munchstats")
-        sources = ["munchstats"]
+        singles_sources = ("championsbattledata", "munchstats", "smogon")
+        if source is not None and source not in singles_sources:
+            raise click.ClickException(
+                f"Singles requires --source in: {', '.join(singles_sources)}"
+            )
+        sources = [source or "championsbattledata"]
     else:
-        if source == "smogon":
-            raise click.ClickException("Smogon source is currently singles-only")
+        if source in ("smogon", "munchstats", "championsbattledata"):
+            raise click.ClickException(f"{source} source is currently singles-only")
         sources = get_enabled_sources(config, source)
     logger.info(f"Starting {format_name} scrape with sources: {', '.join(sources)}")
     logger.info(f"  Limit: {limit}, Details: {details}, Merge: {merge}")
@@ -345,14 +350,17 @@ def scrape(
             if "pikalytics" in sources:
                 logger.error("Pikalytics regulation could not be verified; refusing to publish Doubles")
                 return None, all_stats, 0
+            if "championsbattledata" in sources:
+                logger.error("Champions Battle Data season could not be verified; refusing to publish Singles")
+                return None, all_stats, 0
             logger.warning(
                 "Season metadata unavailable; emitting fallback season so the "
                 "output stays decodable by clients that require a season."
             )
             if format_name == "singles":
                 season_model = Season(
-                    id="champions-singles-regmc",
-                    name="Battle Stadium Singles Regulation Set M-C",
+                    id="champions-singles-regmd",
+                    name="Battle Stadium Singles Regulation Set M-D",
                     format_code="championssingles",
                     data_date=f"{now.year}-{now.month:02d}",
                     start_date=now.date().replace(day=1),

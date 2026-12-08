@@ -1,7 +1,7 @@
 # Pokémon Champions Scraper
 
 Scrapes competitive battle metadata from [Pikalytics](https://pikalytics.com)
-and [MunchStats](https://munchstats.com) and outputs structured JSON for
+and [Pokémon Champions Battle Data](https://championsbattledata.com/) and outputs structured JSON for
 [Pocket-Gallery](https://github.com/eurekaffeine/Pocket-Gallery) mobile apps.
 
 ## 🎯 Live API
@@ -120,16 +120,16 @@ date as a fallback. `updated_at` records when the scraper generated the output.
 
 ### Singles
 
-Singles uses MunchStats' capture of Pokémon Champions' in-game Battle Data
-screens. Its latest available capture is from October 6, 2026 (Regulation M-C).
-It provides the official ladder order plus
-moves, items, abilities, teammates, natures, and stat-point spreads. Pokémon
+Singles battle data is provided by
+[Pokémon Champions Battle Data](https://championsbattledata.com/), which
+publishes daily snapshots of Pokémon Champions' in-game Battle Data screens
+(currently Season M9 / Regulation Set M-D). It provides the official ladder
+order plus moves, items, abilities, teammates, natures, and stat-point spreads. Pokémon
 Champions exposes popularity as an ordinal rank rather than a percentage, so
 Singles publishes the real `rank` and keeps `usage_rate = 0.0` for compatibility
 with existing mobile decoders. Teammates likewise retain source ordering with
 `usage = 0.0`.
 
-MunchStats requests a 10-second crawl delay, which the scraper enforces.
 Canonical Pokédex data remains authoritative for ability legality in both formats.
 
 Singles is published additively under `/singles/`. The legacy root paths remain

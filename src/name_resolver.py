@@ -86,8 +86,14 @@ class NameResolver:
     def get_item_id(self, english_name: str) -> int:
         """Get item ID from an English name or Showdown ID."""
         normalized = normalize_name(english_name)
-        return self._mappings.get("items", {}).get(normalized, 0) or self._get_compact_id(
-            "items", english_name
+        item_aliases = {
+            "greninjite": "greninjanite",
+        }
+        canonical = item_aliases.get(normalized, normalized)
+        return (
+            self._mappings.get("items", {}).get(canonical, 0)
+            or self._get_compact_id("items", canonical)
+            or self._get_compact_id("items", english_name)
         )
     
     def get_nature_id(self, english_name: str) -> int:
@@ -207,6 +213,13 @@ class NameResolver:
             # Pikalytics omits Showdown's `-mask` suffix.
             "ogerpon-cornerstone": "ogerpon-cornerstone-mask",
             "ogerpon-wellspring": "ogerpon-wellspring-mask",
+            # Battle Bond Greninja uses Greninja's base asset and ability allow-list.
+            "greninja-bond": "greninja",
+            # Squawkabilly plumage variants share the base app asset (dex_id 931).
+            "squawkabilly-green": "squawkabilly",
+            "squawkabilly-blue": "squawkabilly",
+            "squawkabilly-yellow": "squawkabilly",
+            "squawkabilly-white": "squawkabilly",
         }
         
         alias = form_aliases.get(normalized)
